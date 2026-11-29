@@ -6,7 +6,7 @@ import os
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from model_experiment import DUAL_VERSION, operator_dual_summary, evaluate_website, LEGACY_VERSION, OPERATORS, TARGET_DRAWS, evaluate_live, predict_experiment
+from model_experiment import TRIAL_VERSION, TRIAL_START, TRIAL_DRAWS, active_trial_summary, DUAL_VERSION, operator_dual_summary, evaluate_website, LEGACY_VERSION, OPERATORS, TARGET_DRAWS, evaluate_live, predict_experiment
 from prediction_engine import rank_numbers, read_draws
 
 ARCHIVE_DIR = Path(__file__).resolve().parents[1] / "data"
@@ -41,6 +41,12 @@ def archive_prediction(records, rows, now, run_id, *, operator=None):
     if not rows or rows[-1]["date"] >= today:
         return False
 
+    if today >= TRIAL_START and sum(
+        entry.get("experiment", {}).get("version") == TRIAL_VERSION
+        for entry in records.values()
+    ) >= TRIAL_DRAWS:
+        return False
+
     ranked = rank_numbers(rows, as_of=today)
     entry = {
         "recorded_at": local.isoformat(timespec="seconds"),
@@ -52,7 +58,11 @@ def archive_prediction(records, rows, now, run_id, *, operator=None):
     if operator in OPERATORS:
         entry["experiment"] = predict_experiment(rows, today)
         prior = evaluate_live(rows, records)
-        if prior["draws"] >= TARGET_DRAWS:
+        if today >= TRIAL_START:
+            entry["experiment"]["version"] = TRIAL_VERSION
+            entry["trial"] = {"scope": "all23", "target": TRIAL_DRAWS,
+                              "start_date": TRIAL_START.isoformat()}
+        elif prior["draws"] >= TARGET_DRAWS:
             entry["experiment"]["version"] = DUAL_VERSION
     records[today.isoformat()] = entry
     return True
@@ -64,7 +74,7 @@ def live_summary():
         "continue_validation": "Continue validation",
         "did_not_pass": "Did not pass",
     }
-    print("### Twelve-model live comparison")
+    print("### Closed previous tests — no new forecasts after 2026-11-29")
     print()
     print("| Operator | Settled draws | Website top-three hits | Experimental ensemble hits | Baseline reordered | Ensemble reordered | Status |")
     print("| --- | ---: | ---: | ---: | ---: | ---: | --- |")
@@ -82,10 +92,10 @@ def live_summary():
             f"| {name} | {report['draws']}/{TARGET_DRAWS} | "
             f"{website['hits']} | {ensemble.get('exact', '—')} | "
             f"{report['hits'].get('baseline', {}).get('reordered', '—')} | {ensemble.get('reordered', '—')} | "
-            f"{gate_labels[report['gate']]} |"
+            f"Closed |"
         )
 
-    print("\n### Round two: locked forecasts, full prize boards")
+    print("\n### Closed previous round: locked forecasts, full prize boards")
     print("| Operator | Settled | Pending boards | Website top-three | Website all-23 | Experimental ensemble top-three | Experimental ensemble all-23 |")
     print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
     for operator in OPERATORS:
@@ -96,6 +106,15 @@ def live_summary():
               f"{report['pending']} | {website.get('top3', 0)} | {website.get('all23', 0)} | "
               f"{hits.get('top3', 0)} | {hits.get('all23', 0)} |")
 
+    print("\n### Active all-23 trial (15 locked draws per operator)")
+    print("| Operator | Settled | Locked | Pending | Website top-three | Website all-23 |")
+    print("| --- | ---: | ---: | ---: | ---: | ---: |")
+    for operator in OPERATORS:
+        report = active_trial_summary(operator, read_archive(operator))
+        website = report["hits"].get("website", {})
+        print(f"| {OPERATOR_LABELS[operator]} | {report['settled']}/{TRIAL_DRAWS} | "
+              f"{report['locked']} | {report['pending']} | {website.get('top3', 0)} | "
+              f"{website.get('all23', 0)} |")
     print("\nSettled eight-model records retained separately: " + ", ".join(legacy_counts))
 
 

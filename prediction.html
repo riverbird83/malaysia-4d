@@ -146,7 +146,8 @@ function renderBacktestPage(page) {
 }
 
 function renderLive() {
-  const entries = report.live_predictions || [];
+  const active = report.active_experiment;
+  const entries = active && active.locked ? report.active_predictions : (report.live_predictions || []);
   let settled = 0;
   let exactDraws = 0;
   let reorderedDraws = 0;
@@ -155,7 +156,16 @@ function renderLive() {
 
   for (const entry of entries) {
     let result = '暂无对应开奖结果';
-    if (entry.prizes) {
+    if ('complete' in entry) {
+      if (entry.complete) {
+        settled++;
+        if (entry.matches.length) exactDraws++;
+        const labels = {prize: '前三奖', special: '特别奖', consol: '安慰奖'};
+        result = entry.matches.map(match => match.number + ' · ' + labels[match.category]).join('、') || '全23奖未命中';
+      } else {
+        result = '等待完整23个奖号';
+      }
+    } else if (entry.prizes) {
       settled++;
       const {exact, reordered} = comparePrizes(entry.top3, entry.prizes);
       if (exact.length) exactDraws++;
@@ -163,7 +173,7 @@ function renderLive() {
       result = [...exact, ...reordered].map(match => match.label + ' · ' + match.prize)
         .join('、') || '未匹配';
     }
-    if (list.childElementCount >= 10) continue;
+    if (list.childElementCount >= (active && active.locked ? 15 : 10)) continue;
     const item = document.createElement('div');
     item.className = 'live-entry';
     const heading = document.createElement('p');
@@ -176,9 +186,9 @@ function renderLive() {
     item.append(heading, detail, evidence);
     list.append(item);
   }
-  $('live-summary').textContent = entries.length ?
-    '网站推荐累计对奖 ' + settled + ' 期｜命中前三奖 ' + exactDraws + ' 期｜四码同组 ' + reorderedDraws + ' 期' :
-    '暂无开奖前记录';
+  $('live-summary').textContent = active && active.locked ?
+    '新一轮15期｜已结算 ' + settled + ' 期｜命中全23奖 ' + exactDraws + ' 期' :
+    (entries.length ? '已结束的历史测试｜对奖 ' + settled + ' 期｜命中前三奖 ' + exactDraws + ' 期' : '暂无开奖前记录');
 }
 
 function render() {
@@ -203,19 +213,27 @@ function render() {
   renderLive();
   const firstRound = report.website_experiment;
   if (firstRound) {
-    $('status').textContent += '｜网站推荐首轮 ' + firstRound.draws + '/' +
-      firstRound.target + ' 期｜命中前三奖 ' + firstRound.hits + ' 期';
+    $('status').textContent += '｜旧首轮已结束 ' + firstRound.draws + ' 期｜命中前三奖 ' + firstRound.hits + ' 期';
   }
   const dual = report.dual_experiment;
   if (dual && dual.locked) {
     const websiteHits = dual.hits.website || {};
     const experimentalHits = dual.hits.ensemble || {};
-    $('status').textContent += '｜第二轮 ' + dual.settled + '/' + dual.target +
+    $('status').textContent += '｜旧第二轮已结束 ' + dual.settled +
       ' 期｜网站推荐前三奖命中 ' + (websiteHits.top3 || 0) +
       ' 期｜网站推荐全23奖命中 ' + (websiteHits.all23 || 0) +
       ' 期｜后台实验综合模型前三奖命中 ' + (experimentalHits.top3 || 0) +
       ' 期、全23奖命中 ' + (experimentalHits.all23 || 0) + ' 期' +
       (dual.pending ? '｜待完整奖表 ' + dual.pending + ' 期' : '');
+  }
+  const active = report.active_experiment;
+  if (active) {
+    const hits = active.hits.website || {};
+    $('status').textContent += '｜新一轮全23奖测试 ' + active.settled + '/' + active.target +
+      ' 期｜命中全23奖 ' + (hits.all23 || 0) + ' 期｜其中前三奖 ' + (hits.top3 || 0) +
+      ' 期｜已锁号 ' + active.locked + ' 期' +
+      (active.pending ? '｜待完整奖表 ' + active.pending + ' 期' : '') +
+      (active.status === 'completed' ? '｜测试完成' : '');
   }
   renderBacktest();
 }

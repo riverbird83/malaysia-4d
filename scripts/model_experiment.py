@@ -17,6 +17,9 @@ LEGACY_VERSION = "eight-models-v1"
 VERSION = "twelve-models-v1"
 DUAL_VERSION = "twelve-models-dual-v2"
 TARGET_DRAWS = 10
+TRIAL_VERSION = "all23-fifteen-v3"
+TRIAL_DRAWS = 15
+TRIAL_START = date(2026, 11, 30)
 ADJACENT = ((0, 1), (1, 2), (2, 3))
 NONADJACENT = ((0, 2), (0, 3), (1, 3))
 PAIRS = ADJACENT + NONADJACENT
@@ -265,11 +268,11 @@ def evaluate_website(rows, archive, *, version=VERSION, target=TARGET_DRAWS):
     return {"draws": len(samples), "target": target, "hits": hits}
 
 
-def evaluate_dual(boards, archive, target=TARGET_DRAWS):
+def evaluate_dual(boards, archive, target=TARGET_DRAWS, *, version=DUAL_VERSION):
     """Score the first locked round-two forecasts against matching complete boards."""
     by_date = {row["date"]: row for row in boards}
     forecasts = [(day, entry) for day, entry in sorted(archive.items())
-                 if entry.get("experiment", {}).get("version") == DUAL_VERSION][:target]
+                 if entry.get("experiment", {}).get("version") == version][:target]
     counts = {}
     settled = 0
     for day, entry in forecasts:
@@ -293,13 +296,46 @@ def evaluate_dual(boards, archive, target=TARGET_DRAWS):
             hits = counts.setdefault(name, {"top3": 0, "all23": 0})
             hits["top3"] += bool(set(picks) & main)
             hits["all23"] += bool(set(picks) & all_prizes)
-    return {"version": DUAL_VERSION, "target": target, "locked": len(forecasts),
+    return {"version": version, "target": target, "locked": len(forecasts),
             "settled": settled, "pending": len(forecasts) - settled, "hits": counts}
 
 
 def operator_dual_summary(operator, archive):
     with DATASETS[operator].open(newline="", encoding="utf-8-sig") as handle:
         return evaluate_dual(list(csv.DictReader(handle)), archive)
+
+
+
+def active_trial_summary(operator, archive):
+    with DATASETS[operator].open(newline="", encoding="utf-8-sig") as handle:
+        boards = list(csv.DictReader(handle))
+    report = evaluate_dual(boards, archive, TRIAL_DRAWS, version=TRIAL_VERSION)
+    report["start_date"] = TRIAL_START.isoformat()
+    report["status"] = "completed" if report["settled"] == TRIAL_DRAWS else "collecting"
+    return report
+
+
+def trial_prediction_details(operator, archive):
+    with DATASETS[operator].open(newline="", encoding="utf-8-sig") as handle:
+        boards = {row["date"]: row for row in csv.DictReader(handle)}
+    details = []
+    forecasts = [(day, entry) for day, entry in sorted(archive.items())
+                 if entry.get("experiment", {}).get("version") == TRIAL_VERSION][:TRIAL_DRAWS]
+    for day, entry in forecasts:
+        board = boards.get(day, {})
+        groups = {prefix: [value for key, value in board.items()
+                           if key.startswith(prefix + "_") and value]
+                  for prefix in ("prize", "special", "consol")}
+        complete = [len(groups[k]) for k in ("prize", "special", "consol")] == [3, 10, 10]
+        complete = complete and all(re.fullmatch(r"[0-9]{4}", n)
+                                    for values in groups.values() for n in values)
+        matches = [{"number": number, "category": category}
+                   for number in entry["top3"] for category, values in groups.items()
+                   if number in values] if complete else []
+        details.append({"date": day, "top3": entry["top3"], "complete": complete,
+                        "matches": matches, "run_id": entry["run_id"],
+                        "recorded_at": entry["recorded_at"]})
+    return list(reversed(details))
 
 
 def main():

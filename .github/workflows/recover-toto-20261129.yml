@@ -1,0 +1,109 @@
+name: Verify fifteen-draw trial and recover Toto November 29
+
+on:
+  push:
+    branches: [data-quality-foundation]
+    paths: [.github/workflows/recover-toto-20261129.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: magnum-beta-pages
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: data-quality-foundation
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install requests beautifulsoup4 urllib3
+      - name: Verify all tests and browser script syntax
+        run: |
+          python -m unittest discover -s tests -v
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          html = Path("prediction.html").read_text()
+          scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
+          assert scripts
+          Path("/tmp/prediction-syntax.js").write_text("\n".join(scripts))
+          PY
+          node --check /tmp/prediction-syntax.js
+      - name: Recover and verify the 2026-11-29 Sports Toto board
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import csv
+          import json
+          import re
+          import time
+          from datetime import date, datetime, timezone
+          from pathlib import Path
+          import update_other_top3 as updater
+          day = date(2026, 11, 29)
+          source = None
+          for attempt in range(3):
+              try:
+                  payload = updater.fetch(day)
+                  assert payload["data"]["date"] == str(day)
+                  matches = [r for r in payload["data"]["results"]
+                             if r.get("operator") == "toto" and r.get("date") == str(day)
+                             and r.get("status") in {"history", "checked"}]
+                  if len(matches) != 1:
+                      raise ValueError("The source has no unique confirmed Toto result")
+                  source = matches[0]
+                  assert updater.valid_numbers([source[k] for k in ("first", "second", "third")], 3)
+                  assert updater.valid_numbers(source.get("special"), 10)
+                  assert updater.valid_numbers(source.get("consolation"), 10)
+                  assert re.fullmatch(r"[0-9]+/26", source.get("draw_no", ""))
+                  break
+              except (OSError, ValueError, AssertionError, KeyError, TypeError) as error:
+                  print(f"Source attempt {attempt + 1}: {error}")
+                  if attempt == 2:
+                      raise
+                  time.sleep(5)
+          expected = [source[k] for k in ("first", "second", "third")]
+          expected += source["special"] + source["consolation"]
+          def get(requested):
+              records = [source] if requested == day else []
+              return {"data": {"date": str(requested), "results": records}}
+          def backup(requested):
+              raise ValueError("Only the requested Toto result is being recovered")
+          updater.refresh(datetime.now(timezone.utc), get, backup)
+          for path in (Path("data/sportstoto_draws.csv"), Path("data/normalized/sportstoto_draws.csv")):
+              with path.open(newline="") as handle:
+                  rows = list(csv.DictReader(handle))
+              assert len(rows) == len({r["date"] for r in rows}), path
+              matching = [r for r in rows if r["date"] == str(day)]
+              assert len(matching) == 1, path
+              row = matching[0]
+              actual = [row[f"prize_{i}"] for i in range(1, 4)]
+              actual += [row[f"special_{i}"] for i in range(1, 11)]
+              actual += [row[f"consol_{i}"] for i in range(1, 11)]
+              assert actual == expected, (path, actual, expected)
+              assert row["draw_seq"] == source["draw_no"].split("/")[0]
+          with Path("data/sportstoto_top3_supplement.csv").open(newline="") as handle:
+              supplement = [r for r in csv.DictReader(handle) if r["date"] == str(day)]
+          assert len(supplement) == 1
+          assert [supplement[0][f"prize_{i}"] for i in range(1, 4)] == expected[:3]
+          print(json.dumps({"date": str(day), "main": expected[:3],
+                            "special": source["special"], "consolation": source["consolation"],
+                            "status": "23 numbers verified; no duplicate date"}))
+          PY
+      - name: Commit recovered data
+        run: |
+          git add data/sportstoto_draws.csv data/normalized/sportstoto_draws.csv data/sportstoto_top3_supplement.csv data/audit
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Recover verified November 29 Sports Toto full board'
+            git push origin HEAD:refs/heads/data-quality-foundation
+          fi
+      - name: Summarize current and closed trials
+        run: python scripts/archive_magnum_prediction.py --summary-only >> "$GITHUB_STEP_SUMMARY"
