@@ -30,7 +30,7 @@ class ModelExperimentTests(unittest.TestCase):
         now = datetime(2026, 11, 11, 4, tzinfo=timezone.utc)
         records = {}
         self.assertFalse(archive_prediction(
-            records, self.history, now - timedelta(minutes=1), 1, operator="magnum"
+            records, self.history, now - timedelta(hours=4, minutes=1), 1, operator="magnum"
         ))
         self.assertFalse(archive_prediction(
             records, self.history, now + timedelta(days=1), 1, operator="magnum"

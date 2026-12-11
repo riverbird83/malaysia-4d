@@ -13,6 +13,36 @@ import model_experiment as model
 
 
 class FifteenDrawTrialTests(unittest.TestCase):
+    def test_actual_clock_window_and_explicit_skip_reasons(self):
+        today = date(2026, 12, 12)
+        rows = [{"date": today - timedelta(days=1), "prizes": ["0123", "4567", "8901"]}]
+        for hour, minute, expected in [(7, 59, "waiting_for_window"),
+                                       (8, 0, "ready"), (15, 59, "ready"),
+                                       (16, 0, "missed_window"), (23, 0, "missed_window")]:
+            now = datetime(2026, 12, 12, hour, minute, tzinfo=archive.MYT)
+            self.assertEqual(archive.lock_status({}, rows, now, "haolong"), expected)
+        now = datetime(2026, 12, 12, 9, tzinfo=archive.MYT)
+        self.assertEqual(archive.lock_status({}, [], now, "haolong"), "unsafe_input")
+        self.assertEqual(archive.lock_status({}, [{"date": today}], now, "haolong"), "unsafe_input")
+        self.assertEqual(archive.lock_status({str(today): {}}, rows, now, "haolong"), "already_locked")
+        friday = datetime(2026, 12, 11, 17, tzinfo=archive.MYT)
+        self.assertEqual(archive.lock_status({}, rows, friday, "magnum"), "not_draw_day")
+
+    def test_missed_window_fails_required_run_without_writing_forecasts(self):
+        now = datetime(2026, 12, 12, 16, tzinfo=archive.MYT)
+        rows = [{"date": date(2026, 12, 11), "prizes": ["0123", "4567", "8901"]}]
+        with patch.object(sys, "argv", ["archive", "--require-today"]), \
+             patch.object(archive, "datetime") as clock, \
+             patch.object(archive, "read_archive", return_value={}), \
+             patch.object(archive, "read_draws", return_value=rows), \
+             patch.object(archive, "archive_path") as output, \
+             patch.dict(archive.os.environ, {"GITHUB_RUN_ID": "7"}):
+            clock.now.return_value = now
+            with self.assertRaises(SystemExit) as failure:
+                archive.main()
+            self.assertEqual(failure.exception.code, 1)
+            output.assert_not_called()
+
     def test_all_operators_start_new_version_without_waiting_for_old_target(self):
         today = model.TRIAL_START
         rows = [{"date": today - timedelta(days=1), "prizes": ["0123", "4567", "8901"]}]

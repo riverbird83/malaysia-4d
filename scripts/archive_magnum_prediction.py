@@ -1,4 +1,4 @@
-"""Record today's operator predictions from noon on draw days."""
+"""Record today's operator predictions between 08:00 and 16:00 MYT."""
 import argparse
 import json
 import math
@@ -31,21 +31,32 @@ def is_draw_day(operator, day):
     return operator == "haolong" or day.weekday() in REGULAR_DRAW_WEEKDAYS or day in SPECIAL_DRAW_DATES
 
 
-def archive_prediction(records, rows, now, run_id, *, operator=None):
+def lock_status(records, rows, now, operator):
     local = now.astimezone(MYT)
     today = local.date()
-    if not 12 <= local.hour < 16 or today.isoformat() in records:
-        return False
-    if not is_draw_day(operator, today):
-        return False
-    if not rows or rows[-1]["date"] >= today:
-        return False
-
+    if today.isoformat() in records:
+        return "already_locked"
     if today >= TRIAL_START and sum(
         entry.get("experiment", {}).get("version") == TRIAL_VERSION
         for entry in records.values()
     ) >= TRIAL_DRAWS:
+        return "trial_complete"
+    if not is_draw_day(operator, today):
+        return "not_draw_day"
+    if local.hour < 8:
+        return "waiting_for_window"
+    if local.hour >= 16:
+        return "missed_window"
+    if not rows or rows[-1]["date"] >= today:
+        return "unsafe_input"
+    return "ready"
+
+
+def archive_prediction(records, rows, now, run_id, *, operator=None):
+    if lock_status(records, rows, now, operator) != "ready":
         return False
+    local = now.astimezone(MYT)
+    today = local.date()
 
     ranked = rank_numbers(rows, as_of=today)
     entry = {
@@ -121,6 +132,8 @@ def live_summary():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--summary-only", action="store_true")
+    parser.add_argument("--require-today", action="store_true",
+                        help="Fail visibly if a required snapshot is missing after the cutoff or input is unsafe")
     args = parser.parse_args()
     if args.summary_only:
         live_summary()
@@ -128,14 +141,21 @@ def main():
 
     now = datetime.now(timezone.utc)
     run_id = int(os.environ["GITHUB_RUN_ID"])
+    failed = False
     for operator in OPERATORS:
         records = read_archive(operator)
         rows = read_draws(operator)
+        status = lock_status(records, rows, now, operator)
         if archive_prediction(records, rows, now, run_id, operator=operator):
             archive_path(operator).write_text(json.dumps(records, indent=2) + "\n", encoding="utf-8")
             print(f"{operator}: archived today's Top 3 in the Malaysia draw-day window.")
         else:
-            print(f"{operator}: no new pre-draw snapshot.")
+            print(f"{operator}: {status} (MYT {now.astimezone(MYT).isoformat(timespec='seconds')}).")
+            if status in {"missed_window", "unsafe_input"}:
+                print(f"::warning::{operator}: required pre-draw snapshot missing: {status}")
+                failed = True
+    if args.require_today and failed:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
