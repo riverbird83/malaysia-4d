@@ -1,6 +1,10 @@
 name: Deploy Magnum Prediction Beta to GitHub Pages
 
 on:
+  workflow_run:
+    workflows: [Lock 4D pre-draw predictions]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
   schedule:
     # 20:00 and 21:00 Malaysia time: fetch results, then retry.
@@ -61,7 +65,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Lock pre-draw predictions
-        if: github.ref == 'refs/heads/main' && (github.event.schedule == '0 4 * * *' || github.event.schedule == '17 5 * * *' || github.event.schedule == '17 6 * * *' || github.event.schedule == '17 7 * * *' || github.event_name == 'workflow_dispatch')
+        # Any scheduled run inside the actual lock window can be a fallback,
+        # even when GitHub starts a morning/evening cron late.
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         run: |
           python scripts/archive_magnum_prediction.py
           git add -- 'data/*-live.json'

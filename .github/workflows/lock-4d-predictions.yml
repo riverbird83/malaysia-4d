@@ -1,0 +1,54 @@
+name: Lock 4D pre-draw predictions
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/lock-4d-predictions.yml]
+  schedule:
+    # Run every two hours, including overnight: late GitHub cron events can
+    # still arrive inside the real 08:00-16:00 MYT window. The script decides
+    # eligibility from the actual clock, never the scheduled event's date.
+    - cron: "37 */2 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fourd-prediction-lock
+  cancel-in-progress: false
+
+jobs:
+  lock:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: data-quality-foundation
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Lock once or report why a snapshot is missing
+        run: python scripts/archive_magnum_prediction.py --require-today
+      - name: Save only newly locked predictions
+        # Save valid operators even if another operator failed its lock check.
+        if: success() || failure()
+        run: |
+          git add -- 'data/*-live.json'
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Lock 4D predictions before the draw'
+            for attempt in 1 2 3; do
+              if git push origin HEAD:refs/heads/data-quality-foundation; then
+                exit 0
+              fi
+              # Preserve concurrent result updates; conflicts fail visibly.
+              git pull --rebase origin data-quality-foundation
+            done
+            exit 1
+          fi
+      - name: Show settled trial progress
+        if: always()
+        run: python scripts/archive_magnum_prediction.py --summary-only >> "$GITHUB_STEP_SUMMARY"
