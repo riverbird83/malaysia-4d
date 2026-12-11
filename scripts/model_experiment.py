@@ -268,12 +268,17 @@ def evaluate_website(rows, archive, *, version=VERSION, target=TARGET_DRAWS):
     return {"draws": len(samples), "target": target, "hits": hits}
 
 
+def same_digits_different_order(pick, prize):
+    return pick != prize and sorted(pick) == sorted(prize)
+
+
 def evaluate_dual(boards, archive, target=TARGET_DRAWS, *, version=DUAL_VERSION):
     """Score the first locked round-two forecasts against matching complete boards."""
     by_date = {row["date"]: row for row in boards}
     forecasts = [(day, entry) for day, entry in sorted(archive.items())
                  if entry.get("experiment", {}).get("version") == version][:target]
     counts = {}
+    reordered_counts = {}
     settled = 0
     for day, entry in forecasts:
         board = by_date.get(day)
@@ -296,8 +301,14 @@ def evaluate_dual(boards, archive, target=TARGET_DRAWS, *, version=DUAL_VERSION)
             hits = counts.setdefault(name, {"top3": 0, "all23": 0})
             hits["top3"] += bool(set(picks) & main)
             hits["all23"] += bool(set(picks) & all_prizes)
+            reordered = reordered_counts.setdefault(name, {"top3": 0, "all23": 0})
+            reordered["top3"] += any(same_digits_different_order(pick, prize)
+                                     for pick in picks for prize in main)
+            reordered["all23"] += any(same_digits_different_order(pick, prize)
+                                      for pick in picks for prize in all_prizes)
     return {"version": version, "target": target, "locked": len(forecasts),
-            "settled": settled, "pending": len(forecasts) - settled, "hits": counts}
+            "settled": settled, "pending": len(forecasts) - settled, "hits": counts,
+            "reordered_hits": reordered_counts}
 
 
 def operator_dual_summary(operator, archive):
@@ -332,8 +343,14 @@ def trial_prediction_details(operator, archive):
         matches = [{"number": number, "category": category}
                    for number in entry["top3"] for category, values in groups.items()
                    if number in values] if complete else []
+        reordered_matches = [{"number": number, "prize": prize, "category": category,
+                              "position": position}
+                             for number in entry["top3"] for category, values in groups.items()
+                             for position, prize in enumerate(values, 1)
+                             if same_digits_different_order(number, prize)] if complete else []
         details.append({"date": day, "top3": entry["top3"], "complete": complete,
-                        "matches": matches, "run_id": entry["run_id"],
+                        "matches": matches, "reordered_matches": reordered_matches,
+                        "run_id": entry["run_id"],
                         "recorded_at": entry["recorded_at"]})
     return list(reversed(details))
 

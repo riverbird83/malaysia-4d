@@ -118,14 +118,16 @@ def live_summary():
               f"{hits.get('top3', 0)} | {hits.get('all23', 0)} |")
 
     print("\n### Active all-23 trial (15 locked draws per operator)")
-    print("| Operator | Settled | Locked | Pending | Website top-three | Website all-23 |")
-    print("| --- | ---: | ---: | ---: | ---: | ---: |")
+    print("| Operator | Settled | Locked | Pending | Website exact top-three | Website exact all-23 | Website reordered top-three | Website reordered all-23 |")
+    print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for operator in OPERATORS:
         report = active_trial_summary(operator, read_archive(operator))
         website = report["hits"].get("website", {})
+        reordered = report["reordered_hits"].get("website", {})
         print(f"| {OPERATOR_LABELS[operator]} | {report['settled']}/{TRIAL_DRAWS} | "
               f"{report['locked']} | {report['pending']} | {website.get('top3', 0)} | "
-              f"{website.get('all23', 0)} |")
+              f"{website.get('all23', 0)} | {reordered.get('top3', 0)} | "
+              f"{reordered.get('all23', 0)} |")
     print("\nSettled eight-model records retained separately: " + ", ".join(legacy_counts))
 
 

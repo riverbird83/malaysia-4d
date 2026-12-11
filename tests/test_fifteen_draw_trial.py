@@ -13,6 +13,39 @@ import model_experiment as model
 
 
 class FifteenDrawTrialTests(unittest.TestCase):
+    def test_december_four_same_digits_are_separate_from_exact_hits(self):
+        day = "2026-12-04"
+        records = {day: {"top3": ["7440", "7740", "7450"], "run_id": 7,
+                         "recorded_at": day + "T12:00:00+08:00",
+                         "experiment": {"version": model.TRIAL_VERSION,
+                                        "models": {}, "ensemble_top3": ["9999"]}}}
+        board = {"date": day, "prize_1": "4740", "prize_2": "0701", "prize_3": "7463"}
+        for prefix in ("special", "consol"):
+            board.update({f"{prefix}_{i}": f"{1000 + i:04d}" for i in range(1, 11)})
+        report = model.evaluate_dual([board], records, 15, version=model.TRIAL_VERSION)
+        self.assertEqual(report["hits"]["website"], {"top3": 0, "all23": 0})
+        self.assertEqual(report["reordered_hits"]["website"], {"top3": 1, "all23": 1})
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "boards.csv"
+            with path.open("w", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=board.keys())
+                writer.writeheader()
+                writer.writerow(board)
+            with patch.dict(model.DATASETS, {"haolong": path}):
+                details = model.trial_prediction_details("haolong", records)[0]
+                self.assertEqual(details["matches"], [])
+                self.assertEqual(details["reordered_matches"], [
+                    {"number": "7440", "prize": "4740", "category": "prize", "position": 1}])
+                board["consol_10"] = ""
+                with path.open("w", newline="") as handle:
+                    writer = csv.DictWriter(handle, fieldnames=board.keys())
+                    writer.writeheader()
+                    writer.writerow(board)
+                self.assertEqual(model.trial_prediction_details("haolong", records)[0]["reordered_matches"], [])
+        self.assertFalse(model.same_digits_different_order("7440", "7440"))
+        self.assertFalse(model.same_digits_different_order("7440", "7740"))
+        self.assertTrue(model.same_digits_different_order("0701", "1070"))
+
     def test_actual_clock_window_and_explicit_skip_reasons(self):
         today = date(2026, 12, 12)
         rows = [{"date": today - timedelta(days=1), "prizes": ["0123", "4567", "8901"]}]

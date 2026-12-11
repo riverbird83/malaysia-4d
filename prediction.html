@@ -161,7 +161,16 @@ function renderLive() {
         settled++;
         if (entry.matches.length) exactDraws++;
         const labels = {prize: '前三奖', special: '特别奖', consol: '安慰奖'};
-        result = entry.matches.map(match => match.number + ' · ' + labels[match.category]).join('、') || '全23奖未命中';
+        const reordered = entry.reordered_matches || [];
+        if (reordered.length) reorderedDraws++;
+        const exactDetails = entry.matches.map(match =>
+          '顺序全中 ' + match.number + ' · ' + labels[match.category]);
+        const reorderedDetails = reordered.map(match => {
+          const prize = match.category === 'prize' ?
+            ['首奖', '二奖', '三奖'][match.position - 1] : labels[match.category];
+          return '四码同组（顺序不同）' + match.number + ' → ' + match.prize + ' · ' + prize;
+        });
+        result = [...exactDetails, ...reorderedDetails].join('、') || '全23奖未匹配';
       } else {
         result = '等待完整23个奖号';
       }
@@ -187,7 +196,8 @@ function renderLive() {
     list.append(item);
   }
   $('live-summary').textContent = active && active.locked ?
-    '新一轮15期｜已结算 ' + settled + ' 期｜命中全23奖 ' + exactDraws + ' 期' :
+    '新一轮15期｜已结算 ' + settled + ' 期｜全23奖顺序全中 ' + exactDraws +
+      ' 期｜四码同组（顺序不同）' + reorderedDraws + ' 期' :
     (entries.length ? '已结束的历史测试｜对奖 ' + settled + ' 期｜命中前三奖 ' + exactDraws + ' 期' : '暂无开奖前记录');
 }
 
@@ -202,7 +212,7 @@ function render() {
     const label = Number.isFinite(estimate) ? (estimate * 100).toFixed(3) + '%' : '—';
     return '<div class="num"><small>#' + (index + 1) + '</small>' + number +
       '<small class="model-estimate">' + label + '</small></div>';
-  }).join('') || '<div class="num">待开奖日中午发布</div>';
+  }).join('') || '<div class="num">待开奖日08:00 MYT后锁号</div>';
   $('status').textContent = '已读取 ' + sample_size.toLocaleString() +
     ' 期有效记录';
   $('method').textContent = '按数字位置频率加权排序（近3年 0.60、3–10年 0.25、10–20年 0.15）；不混用其他运营商数据。';
@@ -229,8 +239,11 @@ function render() {
   const active = report.active_experiment;
   if (active) {
     const hits = active.hits.website || {};
+    const reordered = (active.reordered_hits || {}).website || {};
     $('status').textContent += '｜新一轮全23奖测试 ' + active.settled + '/' + active.target +
-      ' 期｜命中全23奖 ' + (hits.all23 || 0) + ' 期｜其中前三奖 ' + (hits.top3 || 0) +
+      ' 期｜全23奖顺序全中 ' + (hits.all23 || 0) + ' 期｜其中前三奖 ' + (hits.top3 || 0) +
+      ' 期｜四码同组（顺序不同）' + (reordered.all23 || 0) +
+      ' 期｜其中前三奖 ' + (reordered.top3 || 0) +
       ' 期｜已锁号 ' + active.locked + ' 期' +
       (active.pending ? '｜待完整奖表 ' + active.pending + ' 期' : '') +
       (active.status === 'completed' ? '｜测试完成' : '');
