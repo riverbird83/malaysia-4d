@@ -1,0 +1,52 @@
+name: Refresh 4D draw results
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/refresh-4d-results.yml]
+  schedule:
+    # All day, so delayed runs still retry yesterday's results after midnight.
+    - cron: "19 */2 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fourd-result-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: data-quality-foundation
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install fetch dependencies
+        run: python -m pip install requests pandas
+      - name: Fetch and require complete prize boards
+        run: python scripts/refresh_recent_results.py
+      - name: Save verified results even when another source failed
+        if: success() || failure()
+        run: |
+          git add data/magnum_draws.csv data/normalized/magnum_draws.csv data/source_snapshots/magnum_updates.csv
+          git add -- data/*_top3_supplement.csv data/{,normalized/}{haolong,sportstoto,damacai}_draws.csv data/audit
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Refresh recent 4D complete prize boards'
+            for attempt in 1 2 3; do
+              if git push origin HEAD:refs/heads/data-quality-foundation; then
+                exit 0
+              fi
+              git pull --rebase origin data-quality-foundation
+            done
+            exit 1
+          fi
+      - name: Show settled trial progress
+        if: always()
+        run: python scripts/archive_magnum_prediction.py --summary-only >> "$GITHUB_STEP_SUMMARY"

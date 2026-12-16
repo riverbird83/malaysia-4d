@@ -12,6 +12,8 @@ on:
       - "tests/test_fifteen_draw_trial.py"
       - "scripts/prediction_engine.py"
       - "scripts/backtest_engine.py"
+      - "scripts/refresh_recent_results.py"
+      - "tests/test_recent_result_refresh.py"
       - "scripts/update_other_top3.py"
       - "tests/test_update_other_top3.py"
       - "scripts/normalize_data.py"
@@ -55,3 +57,6 @@ jobs:
 
       - name: Run fifteen-draw trial tests
         run: python -m unittest discover -s tests -p "test_fifteen_draw_trial.py" -v
+
+      - name: Run result ingestion retry tests
+        run: python -m unittest discover -s tests -p "test_recent_result_refresh.py" -v
